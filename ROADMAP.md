@@ -21,6 +21,7 @@ Planned work (the "room to grow"). Completed work and per-phase reports:
 - [x] Pure correction engine + atomic writes to the corpus
 - [x] Editor: clickable word → inline input, preserving timings
 - [x] Dataset panel (list/search/filter, detail view with audio, labeling)
+- [x] JSONL export of the labeled corpus (CLI, `--export-dataset=`, IPC `dataset:export-jsonl`) — see README "Dataset export"
 - [ ] Fine-tuning consuming the labeled corpus (training → evaluation loop)
 
 ### Pluggable ASR

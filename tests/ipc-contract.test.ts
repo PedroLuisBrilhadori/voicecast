@@ -8,6 +8,9 @@ import {
   type ClipInfo,
   type CorrectionEdit,
   type CorrectionResult,
+  type DatasetExportRequest,
+  type DatasetExportResult,
+  type DatasetExportStats,
   type DatasetItemDetail,
   type DatasetItemSummary,
   type GoalState,
@@ -128,6 +131,7 @@ describe("IPC contract", () => {
     expect(IPC.listDatasetItems).toBe("dataset:list-items");
     expect(IPC.getDatasetItem).toBe("dataset:get-item");
     expect(IPC.saveDatasetCorrection).toBe("dataset:save-correction");
+    expect(IPC.exportDatasetJsonl).toBe("dataset:export-jsonl");
   });
 
   it("correction payloads (W2a) serializable — corpus schema crosses the port", () => {
@@ -200,6 +204,67 @@ describe("IPC contract", () => {
       "ts",
       "validation",
       "words",
+    ]);
+  });
+
+  it("dataset JSONL export payloads serializable and complete", () => {
+    const minimal: DatasetExportRequest = { outPath: "C:\\exports\\train.jsonl" };
+    const full: DatasetExportRequest = {
+      outPath: "/home/x/train.jsonl",
+      labeledOnly: true,
+      confirmedCountsAsLabel: false,
+      since: "2026-09-18",
+      until: "2026-09-19",
+    };
+    const stats: DatasetExportStats = {
+      files: 13,
+      unreadable: 1,
+      duplicates: 1,
+      outOfWindow: 1,
+      items: 10,
+      labeled: 6,
+      corrected: 4,
+      confirmed: 2,
+      invalidValidation: 1,
+      missingAudio: 2,
+      exported: 6,
+    };
+    const ok: DatasetExportResult = {
+      ok: true,
+      root: "C:\\Users\\x\\AppData\\Local\\voice-dictation\\datasets",
+      out: "C:\\exports\\train.jsonl",
+      stats,
+    };
+    const fail: DatasetExportResult = {
+      ok: false,
+      kind: "invalid-request",
+      error: "since must be a real date as YYYY-MM-DD, got \"2026-13-01\"",
+    };
+    const failed: DatasetExportResult = { ok: false, kind: "failed", error: "voice dataset not found" };
+    for (const payload of [minimal, full, stats, ok, fail, failed]) {
+      expect(JSON.parse(JSON.stringify(payload))).toEqual(payload);
+    }
+    expect(Object.keys(full).sort()).toEqual([
+      "confirmedCountsAsLabel",
+      "labeledOnly",
+      "outPath",
+      "since",
+      "until",
+    ]);
+    expect(Object.keys(ok).sort()).toEqual(["ok", "out", "root", "stats"]);
+    expect(Object.keys(fail).sort()).toEqual(["error", "kind", "ok"]);
+    expect(Object.keys(stats).sort()).toEqual([
+      "confirmed",
+      "corrected",
+      "duplicates",
+      "exported",
+      "files",
+      "invalidValidation",
+      "items",
+      "labeled",
+      "missingAudio",
+      "outOfWindow",
+      "unreadable",
     ]);
   });
 });

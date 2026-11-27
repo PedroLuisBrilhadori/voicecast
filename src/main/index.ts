@@ -30,6 +30,9 @@ import { asrAutoEnableIfNeeded, ensureAsrHost, stopAsrHost } from "./asr-host";
 import { transcribeAndStore } from "./library";
 import { broadcast } from "./broadcast";
 import { registerIpc } from "./ipc-handlers";
+import { datasetRoot } from "./dataset";
+import { exitCodeFor, exportRequestFromArgv, runDatasetExport } from "./dataset-export";
+import type { DatasetExportRequest } from "../shared/ipc";
 
 initLogging();
 logInfo("boot voicecast: argv=", process.argv, "pid=", process.pid);
@@ -80,9 +83,29 @@ async function recordFullscreen(): Promise<void> {
   if (primary) await startRecording({ mode: "screen", sourceId: primary.id, withMic: true });
 }
 
-const gotLock = app.requestSingleInstanceLock();
-logInfo("single-instance lock:", gotLock);
-if (!gotLock) {
+/**
+ * --export-dataset=OUT.jsonl [--labeled-only] [--no-confirmed-label] [--since D] [--until D]: writes the
+ * voice corpus as training JSONL and exits (0 ok / 1 failed / 2 invalid request) — no window, no ASR
+ * host, no shortcuts/F9, no telemetry. Runs BEFORE the single-instance lock: it
+ * only reads the corpus, and with the app already running in the tray the lock
+ * would otherwise send it to second-instance (picker pops up, nothing exported).
+ * Relative OUT resolves against the cwd. Result JSON on stdout + main.log.
+ */
+function runExportAndExit(req: DatasetExportRequest): void {
+  const r = runDatasetExport(req, { root: datasetRoot(), cwd: process.cwd() });
+  const line = JSON.stringify(r);
+  if (r.ok) logInfo(`--export-dataset: ${line}`);
+  else logError(`--export-dataset failed: ${line}`);
+  console.log(line);
+  app.exit(exitCodeFor(r));
+}
+
+const exportReq = exportRequestFromArgv(process.argv);
+const gotLock = !exportReq && app.requestSingleInstanceLock();
+if (!exportReq) logInfo("single-instance lock:", gotLock);
+if (exportReq) {
+  runExportAndExit(exportReq);
+} else if (!gotLock) {
   logInfo("another instance already running — exiting");
   app.quit();
 } else {

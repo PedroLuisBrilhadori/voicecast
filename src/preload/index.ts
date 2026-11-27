@@ -10,6 +10,7 @@ import {
   type AnnotationWheelRequest,
   type Bootstrap,
   type CaptureEvent,
+  type DatasetExportRequest,
   type DatasetLabeledFilter,
   type PingRequest,
   type PingResponse,
@@ -65,6 +66,7 @@ const bridge: VoicecastBridge = {
   getDatasetItem: (id: string) => ipcRenderer.invoke(IPC.getDatasetItem, id),
   saveDatasetCorrection: (id: string, req: SaveCorrectionRequest) =>
     ipcRenderer.invoke(IPC.saveDatasetCorrection, id, req),
+  exportDatasetJsonl: (req: DatasetExportRequest) => ipcRenderer.invoke(IPC.exportDatasetJsonl, req),
   // C4 — agent cockpit
   agentRunGoal: (goal: string) => ipcRenderer.invoke(IPC.agentRunGoal, goal),
   agentGetState: () => ipcRenderer.invoke(IPC.agentGetState),

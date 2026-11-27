@@ -15,9 +15,20 @@ import type {
   StrokeSnapshot,
 } from "./annotations";
 import type { GoalPhase, GoalState } from "./agent-goal";
+import type { ExportStats as DatasetExportStats } from "./dataset-export";
 import type { SessionSegment } from "./segments";
 
-export type { AnnotationEvent, AnnotationTool, EraserMode, Pt, StrokeSnapshot, SessionSegment, GoalPhase, GoalState };
+export type {
+  AnnotationEvent,
+  AnnotationTool,
+  EraserMode,
+  Pt,
+  StrokeSnapshot,
+  SessionSegment,
+  GoalPhase,
+  GoalState,
+  DatasetExportStats,
+};
 
 export const IPC = {
   ping: "app:ping",
@@ -80,6 +91,8 @@ export const IPC = {
   getDatasetItem: "dataset:get-item",
   /** Direct correction on a corpus item (validation block, tmp+rename). */
   saveDatasetCorrection: "dataset:save-correction",
+  /** Corpus → training JSONL (same runner as --export-dataset= and the CLI). */
+  exportDatasetJsonl: "dataset:export-jsonl",
 
   // ── agent cockpit (C4 — PLANO-COCKPIT) ────────────────
   /** Renderer → main: enqueues a goal in the cockpit worker (typed input). */
@@ -315,6 +328,8 @@ export interface VoicecastBridge {
   listDatasetItems(query?: string, labeled?: DatasetLabeledFilter): Promise<DatasetItemSummary[]>;
   getDatasetItem(id: string): Promise<DatasetItemDetail | null>;
   saveDatasetCorrection(id: string, req: SaveCorrectionRequest): Promise<CorrectionResult>;
+  /** Writes the corpus as training JSONL to req.outPath (absolute, .jsonl). */
+  exportDatasetJsonl(req: DatasetExportRequest): Promise<DatasetExportResult>;
 
   // C4 — agent cockpit
   /** Enqueues a goal in the cockpit worker (immediate return; states via onEvent "agent-state"). */
@@ -478,3 +493,30 @@ export interface DatasetItemDetail {
   /** file:// URL of the wav in raw/ (when it exists). */
   audioUrl: string | null;
 }
+
+/**
+ * Corpus → training JSONL export request (dataset:export-jsonl). Options map
+ * 1:1 to ExportOptions in shared/dataset-export (omitted = default).
+ */
+export interface DatasetExportRequest {
+  /** Output file. Over IPC it must be absolute; always must end in .jsonl. */
+  outPath: string;
+  /** Emit only labeled items (default false = one line per corpus item). */
+  labeledOnly?: boolean;
+  /** Zero-change reviews ("confirmed") count as labels (default true). */
+  confirmedCountsAsLabel?: boolean;
+  /** Keep only ids whose corpus day is ≥ since (YYYY-MM-DD, inclusive). */
+  since?: string;
+  /** Keep only ids whose corpus day is ≤ until (YYYY-MM-DD, inclusive). */
+  until?: string;
+}
+
+/**
+ * Export outcome — identical object for IPC, --export-dataset= and the CLI.
+ * kind "invalid-request": the request itself is wrong (bad path, bad date…) —
+ * exit 2 on the command line; "failed": the export couldn't run (dataset
+ * missing, write error) — exit 1.
+ */
+export type DatasetExportResult =
+  | { ok: true; root: string; out: string; stats: DatasetExportStats }
+  | { ok: false; kind: "invalid-request" | "failed"; error: string };

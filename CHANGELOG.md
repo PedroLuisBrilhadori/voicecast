@@ -1,5 +1,29 @@
 # Changelog
 
+## [Unreleased] - 2026-11-27
+
+### Added
+
+- **[w2]** Dataset JSONL export: the voice corpus as fine-tuning JSONL, exactly
+  one line per id with `text` (training target) vs `raw_text` (ASR) and
+  `label_kind` (`null`/`corrected`/`confirmed`/`invalid`) decided by comparing
+  text, never by `n_edits`. Same id on several days → newest day wins (parity
+  with `getDatasetItem`), older copies counted in `duplicates`. Pure transform in
+  `src/shared/dataset-export.ts`; reachable via `voicecast --export-dataset=OUT.jsonl`,
+  IPC `dataset:export-jsonl` and `pnpm run export:dataset`; headless check
+  `pnpm run verify:dataset-export`. Schema and rules: README "Dataset export".
+- **[w2]** Dataset export date window: `--since`/`--until YYYY-MM-DD`
+  (inclusive) on the CLI, `--export-dataset=` and the `dataset:export-jsonl`
+  request (`since`/`until`), filtering on the corpus day dir after
+  newest-day-wins; dropped ids counted in the new `outOfWindow` stat
+  (`files = items + duplicates + unreadable + outOfWindow`).
+
+### Changed
+
+- **[w2]** Dataset export failures now carry `kind: "invalid-request" | "failed"`;
+  on the command line an invalid request (bad output path, malformed date, …)
+  exits **2** instead of 1 — 1 is now only for exports that couldn't run.
+
 ## [Unreleased] - 2026-10-22
 
 ### Added

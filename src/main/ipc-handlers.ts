@@ -6,6 +6,8 @@ import { app, ipcMain } from "electron";
 import {
   IPC,
   type Bootstrap,
+  type DatasetExportRequest,
+  type DatasetExportResult,
   type PingRequest,
   type PingResponse,
   type SaveCorrectionRequest,
@@ -44,7 +46,9 @@ import {
   transcribeAndStore,
   updateSessionMeta,
 } from "./library";
-import { getDatasetItem, listDatasetItems, writeDatasetCorrection } from "./dataset";
+import { datasetRoot, getDatasetItem, listDatasetItems, writeDatasetCorrection } from "./dataset";
+import { runDatasetExport } from "./dataset-export";
+import { logError, logInfo } from "./logging";
 
 export function registerIpc(agent: AgentBridge, shortcuts: Bootstrap["shortcuts"]): void {
   ipcMain.handle(IPC.ping, (_e, req: PingRequest): PingResponse => ({ nonce: req.nonce, at: Date.now() }));
@@ -156,6 +160,14 @@ export function registerIpc(agent: AgentBridge, shortcuts: Bootstrap["shortcuts"
           ? "voice dataset not found (VOICECAST_DATASET_DIR / %LOCALAPPDATA%\\voice-dictation\\datasets)"
           : "failed to write to the dataset (nothing was truncated)",
     } as const;
+  });
+  // corpus → training JSONL: same runner as --export-dataset= and the CLI. No cwd →
+  // the renderer must send an absolute .jsonl path (validated in the runner).
+  ipcMain.handle(IPC.exportDatasetJsonl, (_e, req: DatasetExportRequest): DatasetExportResult => {
+    const r = runDatasetExport(req, { root: datasetRoot() });
+    if (r.ok) logInfo(`dataset export: ${r.stats.exported}/${r.stats.items} items → ${r.out}`);
+    else logError(`dataset export failed: ${r.error}`);
+    return r;
   });
   ipcMain.handle(IPC.ditadoToggle, () => toggleDitado());
   // C4 — agent cockpit: enqueue in the worker (states arrive via agent-state broadcast)
