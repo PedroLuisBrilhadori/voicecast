@@ -6,6 +6,7 @@
  */
 import { app, BrowserWindow, globalShortcut, net, protocol } from "electron";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { registerAnnotationIpc, annotations } from "./annotations";
@@ -22,7 +23,7 @@ import {
   subscribeEvents,
 } from "./capture";
 import { createPicker, createEditor } from "./windows";
-import { ensureLayout, sessionDirs } from "./storage";
+import { appDataDir, ensureLayout, sessionDirs } from "./storage";
 import { initLogging, logError, logInfo } from "./logging";
 import { registerDitadoHotkey, claimHotkey, toggleDitado } from "./ditado";
 import { initTelemetry, stopTelemetry } from "./telemetry";
@@ -33,6 +34,7 @@ import { broadcast } from "./broadcast";
 import { registerIpc } from "./ipc-handlers";
 import { datasetRoot, datasetWavPath } from "./dataset";
 import { exitCodeFor, exportRequestFromArgv, runDatasetExport } from "./dataset-export";
+import { nodeCheckIo, runAsrCheck } from "./asr-check";
 import type { DatasetExportRequest } from "../shared/ipc";
 import { resolveVoicecastResource } from "./voicecast-protocol";
 
@@ -108,11 +110,37 @@ function runExportAndExit(req: DatasetExportRequest): void {
   app.exit(exitCodeFor(r));
 }
 
+/**
+ * --check-asr[=FILE] [--json]: prints the resolved ASR setup (and FILE's
+ * uploads/cost) and exits 0 ok / 1 refused config, invalid settings.json or
+ * unanalyzable audio / 2 usage — same report as `pnpm run check:asr`, but with
+ * the app's REAL settings dir. No window, no ASR host, no network; runs before
+ * the single-instance lock for the same reason as --export-dataset.
+ */
+function runAsrCheckAndExit(flag: string): void {
+  const file = flag.startsWith("--check-asr=") ? flag.slice("--check-asr=".length) : "";
+  const argv = [...(file ? [file] : []), ...(process.argv.includes("--json") ? ["--json"] : [])];
+  void runAsrCheck(
+    argv,
+    { env: process.env, platform: process.platform, home: os.homedir(), cwd: process.cwd(), settingsDir: appDataDir() },
+    nodeCheckIo(),
+  ).then(
+    (code) => app.exit(code),
+    (e) => {
+      logError("--check-asr failed:", e);
+      app.exit(1);
+    },
+  );
+}
+
 const exportReq = exportRequestFromArgv(process.argv);
-const gotLock = !exportReq && app.requestSingleInstanceLock();
-if (!exportReq) logInfo("single-instance lock:", gotLock);
+const checkAsrFlag = process.argv.find((a) => a === "--check-asr" || a.startsWith("--check-asr="));
+const gotLock = !exportReq && !checkAsrFlag && app.requestSingleInstanceLock();
+if (!exportReq && !checkAsrFlag) logInfo("single-instance lock:", gotLock);
 if (exportReq) {
   runExportAndExit(exportReq);
+} else if (checkAsrFlag) {
+  runAsrCheckAndExit(checkAsrFlag);
 } else if (!gotLock) {
   logInfo("another instance already running — exiting");
   app.quit();

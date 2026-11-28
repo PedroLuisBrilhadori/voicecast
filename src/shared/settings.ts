@@ -6,11 +6,26 @@
  * Known keys:
  * - `asrHost` (boolean, default true): toggles the local transcription model
  *   (the ASR host). Env VOICECAST_ASR_HOST=0 overrides settings.
+ * - `asrProvider` ("local" | "external", default "local"), `asrApi`
+ *   ("voicecast" | "openai", external only — the endpoints' HTTP shape), `asrUrls`
+ *   (external endpoints, `url` or `name|url`), `asrModel`, `asrLanguage`
+ *   (ISO code/name/locale or "auto"; unset = each backend's default), `asrApiKey`
+ *   (bearer key for external; stored in plain text like the rest of this
+ *   file — prefer env VOICECAST_ASR_KEY on shared machines). Resolution and
+ *   env precedence live in src/shared/asr-provider.ts (env wins per field).
  */
 import fs from "node:fs";
 
 export interface AppSettings {
   asrHost?: boolean;
+  /** Kept as string: an unknown value must reach resolveAsrProvider to be refused. */
+  asrProvider?: string;
+  /** Kept as string for the same reason as asrProvider. */
+  asrApi?: string;
+  asrUrls?: string[];
+  asrModel?: string;
+  asrApiKey?: string;
+  asrLanguage?: string;
 }
 
 export function settingsFile(dir: string): string {

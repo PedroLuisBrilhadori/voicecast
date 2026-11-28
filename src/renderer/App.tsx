@@ -274,24 +274,29 @@ export function App() {
         <label
           className="mic"
           title={
-            asr?.source === "env"
-              ? "disabled via env (VOICECAST_ASR_HOST=0) — settings cannot enable it"
-              : asr?.enabled
-                ? "local transcription model enabled (settings.json asrHost)"
-                : "local transcription model DISABLED — dictation/sessions get no speech"
+            asr?.error
+              ? `ASR config refused: ${asr.error}`
+              : asr?.provider === "external"
+                ? `external ASR (${asr.providerSource}, ${asr.api} api, model ${asr.model ?? "server default"}, language ${asr.language ?? "server default"}): ${asr.endpoints.map((e) => e.name).join(", ")} — local model not used`
+                : asr?.source === "env"
+                  ? "disabled via env (VOICECAST_ASR_HOST=0) — settings cannot enable it"
+                  : asr?.enabled
+                    ? `local transcription model enabled (settings.json asrHost) — ${asr.model ?? "?"}, language ${asr.language ?? "pt (service default)"}`
+                    : "local transcription model DISABLED — dictation/sessions get no speech"
           }
         >
           <input
             type="checkbox"
             checked={asr?.enabled ?? true}
-            disabled={!asr || asr.source === "env"}
+            disabled={!asr || asr.source === "env" || asr.provider !== "local" || Boolean(asr.error)}
             onChange={(e) => {
               const on = e.target.checked;
-              setAsr(on ? { enabled: true, source: "settings", external: asr?.external ?? false, hosted: asr?.hosted ?? false } : { enabled: false, source: "settings", external: asr?.external ?? false, hosted: false });
+              if (asr) setAsr({ ...asr, enabled: on, source: "settings", hosted: on ? asr.hosted : false });
               window.voicecast.asrHostSet(on).then((r) => r.ok && setAsr(r.status)).catch(() => {});
             }}
           />
-          🗣 transcription{asr && !asr.enabled ? " (off)" : ""}
+          🗣 transcription
+          {asr?.error ? " (misconfigured)" : asr?.provider === "external" ? " (external)" : asr && !asr.enabled ? " (off)" : ""}
         </label>
 
         {tab === "screen" && (

@@ -14,7 +14,7 @@ import { sessionDirs, sessionsRoot } from "./storage";
 import { sessionDirName, wslPathQuoted } from "../shared/paths";
 import { sessionThumbUrl } from "../shared/urls";
 import type { ClipInfo, CorrectionEdit, CorrectionResult, DatasetWriteStatus, SessionMetaPatch, SessionSegment } from "../shared/ipc";
-import { clipFileBase, cutFileBase, sanitizeSegments, wordsInRange } from "../shared/segments";
+import { clipFileBase, cutFileBase, sanitizeSegments, speechInRange } from "../shared/segments";
 import { annotationSection, fmtTs } from "../shared/annotations-context";
 import {
   applyEditsToWords,
@@ -433,13 +433,11 @@ export async function buildContext(
 
   // transcribed speech
   if (transcript) {
-    const words = transcript.words ?? [];
     const inS = input.range?.inS ?? 0;
     const outS = input.range?.outS ?? Infinity;
-    const sel = wordsInRange(words, inS, outS);
-    const slice = sel.length ? sel : input.range ? [] : words;
-    if (slice.length) {
-      const text = slice.map((w) => w.w).join(" ").replace(/\s+/g, " ").trim();
+    // words → segment timings → plain text (backends without word timings)
+    const text = speechInRange(transcript, inS, outS, Boolean(input.range));
+    if (text) {
       const from = input.range ? ` (${fmtTs(inS)}–${fmtTs(outS)})` : " (full)";
       lines.push(`Speech${from}: "${text}"`);
     }
@@ -452,10 +450,7 @@ export async function buildContext(
   if (segs.length) {
     lines.push(`Segments (${segs.length}):`);
     for (const [i, s] of segs.entries()) {
-      const slice = transcript ? wordsInRange(transcript.words ?? [], s.inS, s.outS) : [];
-      const text = slice.length
-        ? slice.map((w) => w.w).join(" ").replace(/\s+/g, " ").trim()
-        : "(no speech in the segment)";
+      const text = (transcript && speechInRange(transcript, s.inS, s.outS, true)) || "(no speech in the segment)";
       lines.push(`${i + 1}. ${s.label} (${fmtTs(s.inS)}–${fmtTs(s.outS)}): ${text ? `"${text}"` : text}`);
       const clip = path.join(dirs.clips, `${clipFileBase(s.label, s.inS, s.outS)}.mp4`);
       if (fs.existsSync(clip)) lines.push(`   Clip: ${wslPathQuoted(clip)}`);

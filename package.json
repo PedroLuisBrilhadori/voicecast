@@ -13,6 +13,8 @@
     "dev:win": "pnpm --silent build && powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/sync-to-host.ps1 -Run",
     "test": "vitest run",
     "verify:dataset-export": "vitest run tests/dataset-export.test.ts tests/dataset-export-parity.test.ts tests/dataset-export-ipc.test.ts tests/dataset-export-flag.test.ts",
+    "verify:asr-provider": "vitest run tests/asr-provider.test.ts tests/asr-adapters.test.ts tests/asr-chunking.test.ts tests/asr-scheduler.test.ts tests/asr-retry.test.ts tests/asr-check.test.ts tests/asr-check-flag.test.ts tests/asr-telemetry.test.ts tests/asr-provider-wiring.test.ts tests/asr-host.test.ts tests/settings.test.ts tests/segments.test.ts tests/library-buildcontext.test.ts",
+    "check:asr": "esbuild src/main/asr-check-cli.ts --bundle --platform=node --format=cjs --log-level=warning --outfile=dist/tools/asr-check-cli.cjs && node dist/tools/asr-check-cli.cjs",
     "export:dataset": "esbuild src/main/dataset-export-cli.ts --bundle --platform=node --format=cjs --log-level=warning --outfile=dist/tools/dataset-export-cli.cjs && node dist/tools/dataset-export-cli.cjs",
     "ci:local": "pnpm typecheck && pnpm test && pnpm build"
   },

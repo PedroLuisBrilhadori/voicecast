@@ -5,7 +5,9 @@ locally, transcribes with the local ASR engine (faster-whisper served at `127.0.
 and turns the session into **references consumable by coding agents**
 (named excerpts, screenshots, transcripts with timestamps, ready-to-paste context).
 
-Everything is 100% local (nothing leaves the machine).
+Everything is 100% local by default (nothing leaves the machine). Only if you
+explicitly pick an **external ASR provider** does audio go to the endpoint you
+configured — see [ASR provider](#asr-provider).
 
 **Who it's for:** developers who work with coding agents
 (Claude Code, ZCode, Copilot...) and need to explain context live —
@@ -76,7 +78,191 @@ Sessions live in Electron's userData, one folder per session
 - Windows: `%APPDATA%\voicecast\sessions\`
 
 Settings live in `settings.json` next to it (e.g. `asrHost` toggles the
-ASR backend at runtime, freeing up the GPU).
+ASR backend at runtime, freeing up the GPU; `asrProvider`/`asrUrls`/`asrModel`/
+`asrApiKey` pick the ASR — see below).
+
+## ASR provider
+
+Which ASR voicecast talks to is resolved in one pure module,
+`src/shared/asr-provider.ts` (settings + env in → provider, endpoints, model,
+"do we host" out). The client (`src/main/asr.ts`) and the host supervisor
+(`src/main/asr-host.ts`) both read from it.
+
+| provider | what it is | hosted by voicecast? |
+|---|---|---|
+| `local` (default) | the vendored faster-whisper service on `127.0.0.1:<port>` | yes, unless the switch is off (`asrHost:false` / `VOICECAST_ASR_HOST=0`) |
+| `external` | one or more remote endpoints, failover in list order, optional `Authorization: Bearer <key>`; their HTTP shape is the `api` below | never |
+
+The **api** (adapter) is a separate field, not a provider value: provider says
+*who runs it*, api says *what it speaks*. Request building and response mapping
+are pure, in `src/shared/asr-adapters.ts`.
+
+| api | request | health | model status |
+|---|---|---|---|
+| `voicecast` (default; the only shape `local` speaks) | `POST /v1/transcribe[?model=]`, multipart `file` | `GET /health` | `GET /v1/model-status` |
+| `openai` | `POST /v1/audio/transcriptions`, multipart `file` + `model` + `response_format=verbose_json` + `timestamp_granularities[]=word,segment` | `GET /v1/models` (must be 2xx) | none |
+
+For `openai` the URL may be the server root or already end in `/v1`
+(`https://api.openai.com/v1` works). The model defaults to `whisper-1`, the only
+OpenAI model that returns `verbose_json`; `gpt-4o*-transcribe` only return plain
+`json` and get a config warning. OpenAI-compatible servers (speaches, LocalAI,
+vLLM…) need their own model name in `asrModel`/`VOICECAST_ASR_MODEL`.
+
+`verbose_json` → `Transcript`: language names become ISO codes (`portuguese` →
+`pt`), texts are trimmed and times rounded like our service. **Word timings are
+never synthesized**: if the server returns no `words`, `words` stays empty and
+consumers fall back to **segment** timings (`speechInRange` in
+`src/shared/segments.ts` — the agent context uses it), then to plain text.
+OpenAI has no per-word probability, so each word's `p` is its segment's
+`exp(avg_logprob)` and the transcript carries `wordConfidence: "segment"`
+(`"word"` = real per-word probability from our service, `"none"` = no signal,
+`p = 1`).
+
+**Env wins over settings, field by field** (same rule as `VOICECAST_ASR_HOST=0`):
+
+| field | resolution order |
+|---|---|
+| provider | `VOICECAST_ASR_PROVIDER` → `VOICECAST_ASR_URLS`/`VOICE_ASR_URLS` set ⇒ `external` → `asrProvider` → `local` |
+| api (external) | `VOICECAST_ASR_API` → `asrApi` → `voicecast` |
+| URLs (external) | `VOICECAST_ASR_URLS` → `VOICE_ASR_URLS` → `asrUrls` (`"url"` or `"name\|url"`) |
+| key (external) | `VOICECAST_ASR_KEY` → `asrApiKey` |
+| model | `VOICECAST_ASR_MODEL` → `VOICE_ASR_MODEL` (local only) → `asrModel` → `large-v3-turbo` (local) / server default (external voicecast) / `whisper-1` (external openai) |
+| port (local) | `VOICECAST_ASR_PORT` → `8701` |
+| language | `VOICECAST_ASR_LANGUAGE` → `asrLanguage` → *not set* |
+
+Setting only `VOICECAST_ASR_URLS` behaves exactly as before (external, no
+hosting). A model is only sent on the wire (`?model=`) when one was chosen
+explicitly; the default keeps the service's own default.
+
+**Long recordings** are chunked only when the upload exceeds the api's cap
+(`maxUploadBytes`: `openai` 24 MB ≈ 12.5 min of 16 kHz wav; `voicecast` has no
+cap, so our service always gets the whole file and whisper keeps its full
+context). The pure logic is `src/shared/asr-chunking.ts`:
+
+- **planner**: duration + size in → the fewest *equal* windows that each fit,
+  overlapping by 6 s (equal so there's never a tiny trailing chunk; overlap so
+  no word is lost to a cut through it). 1 h → 5 chunks of ~12.5 min.
+- **cut**: byte slicing of the PCM wav (sample-exact; no extra ffmpeg pass).
+- **merge**: offsets each chunk by its window start; at each seam cuts the
+  earlier chunk at a natural break inside the overlap, away from both edges
+  (its segment boundary, else its widest word pause), resumes the later chunk
+  at the *same word* (matched by text within ±1 s, since the two chunks time
+  it differently), then drops any word both sides still kept.
+- chunks run **3 at a time** (`src/shared/asr-scheduler.ts`); results are kept
+  by window index, so the stitched transcript is identical to a one-at-a-time
+  run. Two limits: ≤ 3 chunks in progress (memory: each holds a ~24 MB slice)
+  and a request limit every attempt — retries included — must get a slot from.
+- **429 → hold back**: the transcription's gate closes for the server's
+  `Retry-After` (else the backoff) — nothing is sent meanwhile — and the rest
+  of that transcription goes one request at a time (no ramp-up: each probe
+  would cost a 24 MB upload and one of a chunk's 3 attempts). 5xx/network
+  errors don't close the gate.
+- **any failing chunk fails the whole transcription** (retryable), never a
+  transcript with a hole; in-flight sibling requests are cancelled.
+
+**Transient failures** (external provider only) retry the *same* endpoint
+before failing over. Pure policy in `src/shared/asr-retry.ts`:
+
+| | |
+|---|---|
+| retried | 408, 429, 5xx except 501/505/506/508/510/511; connection reset / broken socket |
+| not retried | other 4xx, OpenAI 429 `insufficient_quota` (billing), refused connection / DNS (fail over now), our own 10-min request timeout |
+| attempts | 3 per endpoint (then the next endpoint gets its own 3) |
+| delay | server's `retry-after-ms` / `Retry-After` (seconds or HTTP-date) when sent, else the host supervisor's backoff (`backoffDelayMs`: 5 s, 10 s) |
+| Retry-After > 60 s | not waited: fail over immediately (the error says so) |
+
+The local provider doesn't retry: our service's 5xx are permanent (missing
+model, CUDA libs) or already waited server-side (503 "model loading" after
+180 s). Health/model-status probes don't retry either. With chunking, each
+chunk retries independently.
+
+**Language** is one setting for every backend, sent **only when set**. Unset,
+requests are byte-identical to before and each backend keeps its own default:
+our service transcribes Portuguese with its Portuguese initial prompt
+(`VOICE_ASR_LANGUAGE`), OpenAI auto-detects, which is unreliable on short
+dictations, so set `asrLanguage` if you use `openai`. Values: an ISO code, a name or
+a locale (`pt`, `portuguese`, `pt-BR` → `pt`), or `auto` to force
+auto-detection everywhere.
+
+| language | voicecast request | openai request |
+|---|---|---|
+| not set | unchanged (service default: `pt` + Portuguese prompt) | unchanged (auto-detect) |
+| `pt` | `?language=pt` | form `language=pt` |
+| other code, e.g. `en` | `?language=en&initial_prompt=` (empty prompt switches off the Portuguese priming) | form `language=en` |
+| `auto` | `?language=auto&initial_prompt=` | no `language` field |
+
+**Misconfiguration is refused, never silently downgraded:** `external` with no
+valid URL (or an unknown provider/api/language value, or `api=openai` while no
+provider was chosen) hosts nothing, makes no request, and
+every transcription fails with the reason (also in the panel status, `error`).
+It does **not** fall back to the local model. (An *explicit* `provider=local`
+simply ignores the api field, with a warning.) `external` without a key works
+with a warning (keyless LAN boxes are a normal setup); a 401/403 names the key
+variable. The key never reaches the renderer (`hasKey` only) or the logs, and
+`asrApiKey` is stored in plain text in `settings.json`, so prefer
+`VOICECAST_ASR_KEY` on shared machines.
+
+### Telemetry
+
+Every transcription emits one `asr.transcribe` span and a few metrics (OTLP
+via the existing telemetry worker; nothing if the collector is off). The
+pipeline reports what happened through `AsrDeps.observe`; the pure recorder
+in `src/shared/asr-telemetry.ts` summarizes it; `asr.ts` only emits.
+
+| metric | type | labels |
+|---|---|---|
+| `voicecast_asr_transcriptions_total` | counter | provider, api, outcome, error_kind, chunked |
+| `voicecast_asr_transcription_seconds` | histogram | provider, api, outcome |
+| `voicecast_asr_audio_seconds` | histogram | provider, api |
+| `voicecast_asr_chunks_total` | counter | provider, api |
+| `voicecast_asr_uploaded_bytes_total` | counter | provider, api (retries re-upload, so they count) |
+| `voicecast_asr_retries_total` | counter | provider, api, reason |
+| `voicecast_asr_failovers_total` | counter | provider, api |
+
+**Labels are closed sets only** (anything else becomes `unknown`/`other`):
+provider `local|external`, api `voicecast|openai`, outcome `ok|failed|refused`,
+error_kind `none|refused|auth|rate_limited|too_large|client_error|server_error|timeout|network|bad_response|not_splittable|other`,
+chunked `true|false`, reason `rate_limited|server_error|timeout|network`.
+**Never a label**: URL, endpoint name (its default is the URL), key, model
+(free text, can be a local path), language, file names, error text.
+
+The **span** carries the per-trace detail: model (local paths masked as
+`local-path`), language, endpoint *position* and *host* (no path/query),
+attempts/retries/failovers/chunks, bytes, audio seconds, `has_key`. A failed
+transcription's error is recorded on the span like every `withSpan`; it names
+the endpoint by its label, or scheme+host+path when unlabeled (the default
+name never includes the `?query`, and the key is scrubbed from server messages).
+
+### Checking the setup
+
+Resolves the config and prints what the app *would* do: provider, api,
+endpoints, model, language (each with its source: env/settings/default),
+whether we host, warnings. Given an audio file it also shows the uploads
+(chunks) and a rough cost. No app, no window, **no network**: nothing is
+probed, only resolved. The API key is never printed.
+
+```bash
+pnpm run check:asr                              # settings from the app's data dir
+pnpm run check:asr -- session.mp4               # + uploads and cost for this file
+pnpm run check:asr -- rec.wav --json            # machine-readable
+pnpm run check:asr -- a.mp4 --duration 2832 --price-per-min 0.004 --settings-dir ./cfg
+voicecast --check-asr[=FILE] [--json]           # same report, from the installed app
+```
+
+| exit | meaning |
+|---|---|
+| 0 | OK — may print warnings (no key, key over http, ignored/wrong-typed settings, local backend not installed…) |
+| 1 | **hard error**: the config is refused · `settings.json` isn't valid JSON (the app silently ignores the whole file) · the audio file can't be analyzed |
+| 2 | usage: bad flag/value, audio file not found |
+
+Durations: wav from its header; other formats via `ffmpeg -i` (or `--duration`).
+Uploads are sized as the 16 kHz mono wav the app actually sends. Cost: `$0` for
+local; OpenAI list price (per model, dated — verify) only for `api.openai.com`;
+otherwise pass `--price-per-min`. Overlap and retries are billed.
+
+```bash
+pnpm run verify:asr-provider   # resolver + adapters + chunking + retries + check + wiring (mocked electron/fetch/spawn; no network, no python)
+```
 
 ## Dataset export
 

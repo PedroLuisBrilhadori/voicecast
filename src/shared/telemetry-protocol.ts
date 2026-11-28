@@ -24,7 +24,8 @@ export type TelemetryWorkerInbound =
       attrs: Attributes;
       startMs: number;
     }
-  | { type: "span-end"; id: number; endMs: number; error?: string }
+  /** attrs: set at the end (outcomes only known then — e.g. asr.transcribe's retries/chunks). */
+  | { type: "span-end"; id: number; endMs: number; error?: string; attrs?: Attributes }
   | { type: "shutdown" };
 
 /** worker → main */

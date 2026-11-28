@@ -17,7 +17,7 @@
  */
 import { AsyncLocalStorage } from "node:async_hooks";
 import { logError, logInfo } from "./logging";
-import { createTelemetryCore, type MeterLike } from "../shared/telemetry-core";
+import { createTelemetryCore, type Attributes, type MeterLike } from "../shared/telemetry-core";
 import { createTelemetryBridge, type TelemetryBridge } from "../shared/telemetry-bridge";
 
 const core = createTelemetryCore();
@@ -65,23 +65,31 @@ export async function stopTelemetry(): Promise<void> {
 const activeSpan = new AsyncLocalStorage<number | undefined>();
 let spanSeq = 0;
 
-/** Span for async blocks: const r = await withSpan("ditado.toggle", async (s) => {...}) */
+/** Lets the block add attributes known only at the end (sent with span-end). */
+export interface SpanHandle {
+  setAttributes(attrs: Attributes): void;
+}
+const NOOP_SPAN: SpanHandle = { setAttributes: () => {} };
+
+/** Span for async blocks: const r = await withSpan("ditado.toggle", {}, async (span) => {...}) */
 export async function withSpan<T>(
   name: string,
   attrs: Record<string, string | number | boolean>,
-  fn: () => Promise<T>,
+  fn: (span: SpanHandle) => Promise<T>,
 ): Promise<T> {
-  if (!bridge.isUp()) return fn(); // no worker ready: no span (like without a tracer before)
+  if (!bridge.isUp()) return fn(NOOP_SPAN); // no worker ready: no span (like without a tracer before)
   const id = ++spanSeq;
   const parent = activeSpan.getStore();
   bridge.post({ type: "span-start", id, parent, name, attrs, startMs: Date.now() });
   let error: string | undefined;
+  let endAttrs: Attributes | undefined;
+  const handle: SpanHandle = { setAttributes: (a) => void (endAttrs = { ...endAttrs, ...a }) };
   try {
-    return await activeSpan.run(id, fn);
+    return await activeSpan.run(id, () => fn(handle));
   } catch (e) {
     error = (e as Error)?.stack ?? String(e);
     throw e;
   } finally {
-    bridge.post({ type: "span-end", id, endMs: Date.now(), error });
+    bridge.post({ type: "span-end", id, endMs: Date.now(), error, ...(endAttrs ? { attrs: endAttrs } : {}) });
   }
 }

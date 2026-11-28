@@ -2,8 +2,8 @@
  * Dictation (F9) — the v2 mode that absorbs voice-dictation.
  *
  * F9 toggle: captures mic-only WITHOUT a window (zero focus stealing), on stop sends
- * the wav to ASR :8701 and pastes the text into the window that was in focus (clipboard +
- * synthetic Ctrl+V). Before capturing, holds the daemon's F9 via hold on
+ * the wav to the configured ASR (src/shared/asr-provider.ts) and pastes the text
+ * into the window that was in focus (clipboard + synthetic Ctrl+V). Before capturing, holds the daemon's F9 via hold on
  * :8700 (v2 transition); without a daemon, works the same (nothing to suspend).
  */
 import { clipboard, globalShortcut, ipcMain } from "electron";
@@ -312,9 +312,10 @@ export async function toggleDitado(): Promise<{ ok: boolean; error?: string }> {
     ditadoStartedAt = Date.now();
     // F9 is an EXPLICIT transcription request: with the switch off (settings source),
     // it re-enables the model on its own — the spawn runs while the user speaks. Env
-    // VOICECAST_ASR_HOST=0 is not overridden (machine-level kill-switch).
+    // VOICECAST_ASR_HOST=0 is not overridden (machine-level kill-switch), and an
+    // external provider never brings the local model back.
     const st = asrHostStatus();
-    if (!st.enabled && st.source === "settings") {
+    if (!st.enabled && st.source === "settings" && st.provider === "local" && !st.error) {
       ditadoAsrLigadoAgora = true;
       logInfo("ditado: transcription was off — re-enabling the model (settings switch)");
       void asrAutoEnableIfNeeded();

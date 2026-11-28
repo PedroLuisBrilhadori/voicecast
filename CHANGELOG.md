@@ -4,6 +4,69 @@
 
 ### Added
 
+- **Pluggable ASR provider**: `src/shared/asr-provider.ts` (pure) resolves
+  provider (`local` | `external`), endpoints, model and whether we host, from
+  settings.json (`asrProvider`, `asrUrls`, `asrModel`, `asrApiKey`) + env
+  (`VOICECAST_ASR_PROVIDER`, `VOICECAST_ASR_URLS`, `VOICECAST_ASR_KEY`,
+  `VOICECAST_ASR_MODEL`, `VOICECAST_ASR_PORT`). Env wins per field;
+  `external` without a URL is refused (no fallback to local); without a key it
+  warns. `asr.ts` and `asr-host.ts` both read from it; `AsrHostStatus` gains
+  `provider`, `providerSource`, `model`, `modelSource`, `endpoints`, `hasKey`,
+  `error`, `warnings`. Headless check: `pnpm run verify:asr-provider`.
+- **OpenAI-style ASR backends**: new `api` field on the external config
+  (`asrApi` / `VOICECAST_ASR_API`: `voicecast` | `openai`). `openai` posts
+  multipart to `/v1/audio/transcriptions` (`model` in the form,
+  `response_format=verbose_json`, word+segment granularity; health via
+  `/v1/models`) and maps verbose_json to `Transcript` (ISO language, trimmed
+  texts, rounded times). Pure request building / response mapping / failover
+  in `src/shared/asr-adapters.ts` with an injected fetch. Word timings are never
+  synthesized: no words → empty `words`, consumers fall back to segment
+  timings (`speechInRange`). `Transcript.wordConfidence` says what `p` means
+  (`word` | `segment` | `none`). `AsrHostStatus` gains `api`, `apiSource`.
+- **ASR language setting**: `asrLanguage` / `VOICECAST_ASR_LANGUAGE` (env
+  wins), resolved in the pure layer and applied to both shapes, sent only when
+  set: voicecast `?language=` (plus an empty `initial_prompt` for non-`pt`, so
+  the service's Portuguese prompt doesn't prime other languages), openai form
+  `language` (omitted for `auto`). Unset changes nothing. Unknown values are
+  refused. Language table moved to `src/shared/asr-languages.ts`.
+  `AsrHostStatus` gains `language`, `languageSource`.
+- **Long-audio chunking**: uploads over the api's cap (`maxUploadBytes`,
+  openai 24 MB; voicecast none) are split into equal windows overlapping by
+  6 s, transcribed in order and stitched into one `Transcript` (offset
+  timestamps, seam at a natural break, later chunk resumed at the same word,
+  junction dedupe). Pure in `src/shared/asr-chunking.ts`; PCM wav is sliced
+  in-process. Any failing chunk fails the transcription. `AsrHostStatus`
+  gains `maxUploadBytes`.
+- **Retries for transient ASR failures** (external provider): 408/429/5xx
+  (minus the permanent 5xx and OpenAI `insufficient_quota`) and connection
+  resets retry the same endpoint up to 3 attempts before failing over, waiting
+  the server's `Retry-After`/`retry-after-ms` when sent (not waited above 60 s
+  → fail over) or the host supervisor's `backoffDelayMs` (5 s, 10 s). Pure
+  policy in `src/shared/asr-retry.ts`; the wait is injected (`AsrDeps.sleep`).
+- **Parallel chunks**: long audio is transcribed 3 chunks at a time (pure
+  scheduler `src/shared/asr-scheduler.ts`), results stitched by window index
+  (identical to the sequential result). Every request attempt takes a slot
+  from a shared request limit; a 429 closes a gate for the server's delay and
+  drops the rest of the transcription to one request at a time. A failing chunk
+  cancels its in-flight siblings; telemetry keeps the first failure as the
+  cause and doesn't count aborted attempts. Span gains `asr.parallel.{cap,peak,holds}`.
+- **ASR telemetry**: each transcription emits an `asr.transcribe` span
+  (start attrs + end attrs: outcome, error_kind, chunks, attempts, retries,
+  failovers, bytes, audio seconds, endpoint position/host) and metrics
+  `voicecast_asr_{transcriptions_total, transcription_seconds, audio_seconds,
+  chunks_total, uploaded_bytes_total, retries_total, failovers_total}` with
+  closed-set labels only (never URL/key/model/host). Pure recorder in
+  `src/shared/asr-telemetry.ts` fed by `AsrDeps.observe`; `withSpan` now hands
+  the block a `SpanHandle.setAttributes` and `span-end` carries attrs. Default
+  endpoint names no longer include the URL's `?query`.
+- **ASR setup check**: `pnpm run check:asr -- [FILE] [--json] [--duration S]
+  [--price-per-min USD] [--settings-dir DIR]` and `voicecast --check-asr[=FILE]`
+  print the resolved provider/api/endpoints/model/language (with sources),
+  hosting, warnings, and for a file its uploads (chunks) and a rough cost. No
+  network, key never printed. Exit 0 ok (warnings allowed) / 1 refused config,
+  invalid settings.json or unanalyzable audio / 2 usage. Pure report in
+  `src/shared/asr-check.ts`, thin runner `src/main/asr-check.ts`; backend
+  install paths moved to `src/shared/asr-backend-paths.ts` (shared with the host).
 - **[w2]** Dataset JSONL export: the voice corpus as fine-tuning JSONL, exactly
   one line per id with `text` (training target) vs `raw_text` (ASR) and
   `label_kind` (`null`/`corrected`/`confirmed`/`invalid`) decided by comparing
@@ -20,6 +83,18 @@
 
 ### Changed
 
+- The ASR client now honors `VOICECAST_ASR_PORT` (it used to always call
+  `:8701` while the host listened on the configured port).
+- Turning the transcription switch off no longer respawns the local service
+  ~5s later (the child's exit was scheduling a respawn).
+- With an external provider, F9 / explicit transcription no longer re-enables
+  the local model.
+- Agent context (`buildContext`): speech no longer disappears for transcripts
+  without word timings — it falls back to segment timings, then (unranged) to
+  the plain text. Old/fake-hook dictations with text but no words now show
+  their speech too.
+- ASR HTTP errors now include the server's message (truncated, key scrubbed)
+  and explain 413 (upload too large).
 - **[w2]** Dataset export failures now carry `kind: "invalid-request" | "failed"`;
   on the command line an invalid request (bad output path, malformed date, …)
   exits **2** instead of 1 — 1 is now only for exports that couldn't run.

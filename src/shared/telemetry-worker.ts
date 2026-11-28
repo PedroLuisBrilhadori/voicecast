@@ -26,6 +26,8 @@ import type {
 export interface SpanLike {
   recordException(e: unknown): void;
   end(endTime?: number): void;
+  /** Optional so minimal fakes still fit; the real OTel span has it. */
+  setAttributes?(attrs: Attributes): void;
 }
 
 export interface TracerLike {
@@ -169,6 +171,7 @@ export function runTelemetryWorker(port: TelemetryWorkerPort, deps?: TelemetryWo
         const span = spans.get(m.id);
         if (!span) return;
         spans.delete(m.id);
+        if (m.attrs) span.setAttributes?.(m.attrs);
         if (m.error) span.recordException(m.error);
         span.end(m.endMs);
         return;

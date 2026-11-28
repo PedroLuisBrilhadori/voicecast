@@ -3,6 +3,7 @@ import {
   clipFileBase,
   cutFileBase,
   sanitizeSegments,
+  speechInRange,
   wordsInRange,
   type SessionSegment,
 } from "../src/shared/segments";
@@ -94,5 +95,34 @@ describe("renderer contract (serializable types)", () => {
   it("SessionSegment crosses JSON without loss", () => {
     const seg: SessionSegment = { id: "seg-1", label: "demo", inS: 1.5, outS: 9.25 };
     expect(JSON.parse(JSON.stringify(seg))).toEqual(seg);
+  });
+});
+
+describe("speechInRange (words → segment timings → text)", () => {
+  const words = [
+    { w: "olá", start: 0, end: 0.5 },
+    { w: "mundo", start: 0.5, end: 1 },
+    { w: "tudo", start: 5, end: 5.5 },
+  ];
+  const segments = [
+    { start: 0, end: 1, text: "olá mundo" },
+    { start: 5, end: 6, text: "tudo bem" },
+  ];
+
+  it("words win when present (same rules as before)", () => {
+    expect(speechInRange({ words, segments, text: "x" }, 0, Infinity, false)).toBe("olá mundo tudo");
+    expect(speechInRange({ words, segments }, 4, 6, true)).toBe("tudo");
+    expect(speechInRange({ words, segments }, 2, 3, true)).toBe(""); // gap: nothing, no segment fallback
+  });
+
+  it("no words → segment-level timings (never dropped, never synthesized)", () => {
+    expect(speechInRange({ words: [], segments, text: "x" }, 0, Infinity, false)).toBe("olá mundo tudo bem");
+    expect(speechInRange({ words: [], segments }, 5.2, 5.4, true)).toBe("tudo bem"); // whole touching segment
+    expect(speechInRange({ words: [], segments }, 2, 3, true)).toBe("");
+  });
+
+  it("no words and no segments → text only for the unranged view", () => {
+    expect(speechInRange({ words: [], segments: [], text: "  só  texto " }, 0, Infinity, false)).toBe("só texto");
+    expect(speechInRange({ text: "só texto" }, 0, 10, true)).toBe("");
   });
 });

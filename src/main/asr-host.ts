@@ -12,50 +12,43 @@
  * Kill-switch: VOICECAST_ASR_HOST=0 (env — wins over everything). Persistent
  * user switch: settings.json `asrHost:false` (panel → "transcription", IPC
  * asr:host-set) — turning it off at runtime takes the service down right away.
- * With VOICECAST_ASR_URLS/VOICE_ASR_URLS configured (external endpoint), it
- * doesn't host.
+ * WHETHER we host, on which port and with which model comes from the pure
+ * resolver src/shared/asr-provider.ts (via currentAsrConfig in ./asr): only
+ * provider=local with the switch on hosts; provider=external (settings
+ * asrProvider, env VOICECAST_ASR_PROVIDER or VOICECAST_ASR_URLS/VOICE_ASR_URLS)
+ * never hosts, and a refused config (external with no URL) hosts nothing.
  */
 import { spawn, type ChildProcess } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { app } from "electron";
-import {
-  asrSwitch,
-  backoffDelayMs,
-  backoffShouldReset,
-  hostAction,
-} from "../shared/asr-host-logic.js";
+import { asrBackendDirFrom, backendPythonPathFrom, backendSrcPathFrom } from "../shared/asr-backend-paths.js";
+import { backoffDelayMs, backoffShouldReset, hostAction } from "../shared/asr-host-logic.js";
 import type { AsrHostStatus } from "../shared/ipc.js";
-import { readSettings, writeSettings } from "../shared/settings.js";
+import { writeSettings } from "../shared/settings.js";
+import { currentAsrConfig } from "./asr.js";
 import { appDataDir } from "./storage.js";
 import { logError, logInfo } from "./logging.js";
 
 const PROBE_INTERVAL_MS = 20_000;
 
 export function asrBackendDir(): string {
-  const base =
-    process.env.LOCALAPPDATA ??
-    process.env.XDG_DATA_HOME ??
-    path.join(process.env.HOME ?? process.env.USERPROFILE ?? "", ".local", "share");
-  return path.join(base, "voicecast", "asr-backend");
+  return asrBackendDirFrom(process.env, process.platform);
 }
 
 export function backendPython(): string | null {
-  const py = path.join(
-    asrBackendDir(),
-    ".venv",
-    process.platform === "win32" ? path.join("Scripts", "python.exe") : path.join("bin", "python"),
-  );
+  const py = backendPythonPathFrom(process.env, process.platform);
   return fs.existsSync(py) ? py : null;
 }
 
 export function backendSrc(): string | null {
-  const src = path.join(asrBackendDir(), "src");
+  const src = backendSrcPathFrom(process.env, process.platform);
   return fs.existsSync(path.join(src, "voice")) ? src : null;
 }
 
+/** Local service port (VOICECAST_ASR_PORT, validated by the resolver; default 8701). */
 export function asrPort(): number {
-  return Number(process.env.VOICECAST_ASR_PORT ?? 8701);
+  return currentAsrConfig().port;
 }
 
 async function probeHealth(timeoutMs = 2000): Promise<boolean> {
@@ -81,17 +74,27 @@ let stableSince = 0;
 let monitor: ReturnType<typeof setInterval> | null = null;
 let respawnTimer: ReturnType<typeof setTimeout> | null = null;
 
-/** Effective state of the transcription model switch (env + settings + runtime). */
+/** Effective ASR state: model switch + resolved provider (env + settings + runtime). */
 export function asrHostStatus(): AsrHostStatus {
-  const sw = asrSwitch({
-    envOff: process.env.VOICECAST_ASR_HOST === "0",
-    settingsOn: readSettings(appDataDir()).asrHost,
-  });
+  const cfg = currentAsrConfig();
   return {
-    enabled: sw.enabled,
-    source: sw.source,
-    external: Boolean(process.env.VOICECAST_ASR_URLS || process.env.VOICE_ASR_URLS),
+    enabled: cfg.hostSwitch.enabled,
+    source: cfg.hostSwitch.source,
+    external: cfg.provider === "external",
     hosted: child !== null,
+    provider: cfg.provider,
+    providerSource: cfg.providerSource,
+    api: cfg.api,
+    apiSource: cfg.apiSource,
+    model: cfg.model,
+    modelSource: cfg.modelSource,
+    language: cfg.language,
+    languageSource: cfg.languageSource,
+    endpoints: cfg.endpoints.map((e) => ({ name: e.name, url: e.baseUrl })),
+    maxUploadBytes: cfg.maxUploadBytes,
+    hasKey: Boolean(cfg.apiKey),
+    error: cfg.error,
+    warnings: cfg.warnings,
   };
 }
 
@@ -115,10 +118,12 @@ export async function setAsrHostEnabled(on: boolean): Promise<AsrHostStatus> {
  * --transcribe) with the switch off → turns the model back on by itself. Only when the
  * shutdown came from settings (reversible choice); env
  * VOICECAST_ASR_HOST=0 is a machine-level kill-switch and is not overridden.
+ * Never with a non-local provider: the user chose not to run the local model.
  * Returns true when it re-enabled.
  */
 export async function asrAutoEnableIfNeeded(): Promise<boolean> {
   const st = asrHostStatus();
+  if (st.provider !== "local" || st.error) return false;
   if (st.enabled || st.source === "env") return false;
   logInfo("ASR host: transcription request with the switch off — re-enabling the model");
   await setAsrHostEnabled(true);
@@ -150,11 +155,14 @@ function spawnBackend(): void {
   const py = backendPython();
   const src = backendSrc();
   if (!py || !src) return;
+  const cfg = currentAsrConfig();
+  if (!cfg.hostLocal || !cfg.model) return; // provider/switch changed since the caller checked
+  const port = cfg.port;
   const env: NodeJS.ProcessEnv = {
     ...process.env,
     PYTHONPATH: src,
     VOICE_APP_DIR: asrBackendDir(),
-    VOICE_ASR_MODEL: process.env.VOICE_ASR_MODEL ?? "large-v3-turbo",
+    VOICE_ASR_MODEL: cfg.model, // resolved: VOICECAST_ASR_MODEL > VOICE_ASR_MODEL > settings asrModel > default
     OTEL_ENABLED: "0", // own venv doesn't install OTel deps; service telemetry stays off
   };
   // libcublas/libcudnn from the pip wheels (otherwise transcribe 500s with
@@ -167,13 +175,13 @@ function spawnBackend(): void {
       .join(":");
   }
   const logFd = fs.openSync(childLogFile(), "a");
-  child = spawn(py, ["-m", "voice.asr_service", "--port", String(asrPort())], {
+  child = spawn(py, ["-m", "voice.asr_service", "--port", String(port)], {
     cwd: asrBackendDir(),
     env,
     windowsHide: true,
     stdio: ["ignore", logFd, logFd],
   });
-  logInfo(`ASR host: service up (pid ${child.pid}, port ${asrPort()})`);
+  logInfo(`ASR host: service up (pid ${child.pid}, port ${port}, model ${cfg.model})`);
   child.on("exit", (code) => {
     child = null;
     crashes += 1;
@@ -188,6 +196,10 @@ function scheduleRespawn(): void {
     () => {
       respawnTimer = null;
       void (async () => {
+        if (!currentAsrConfig().hostLocal) {
+          logInfo("ASR host: no longer hosting (provider/switch changed) — respawn skipped");
+          return;
+        }
         // never duplicate: if something already answers on the port, adopt it
         if (await probeHealth()) {
           logInfo("ASR host: external service answering on the port — adopted, no spawn");
@@ -206,6 +218,12 @@ function startMonitor(): void {
   if (monitor) return;
   monitor = setInterval(() => {
     void (async () => {
+      if (!currentAsrConfig().hostLocal) {
+        // settings/provider changed under us: same rule as the switch — take it down
+        logInfo("ASR host: provider/switch no longer local — stopping the hosted service");
+        stopAsrHost();
+        return;
+      }
       const ok = await probeHealth();
       if (ok) {
         if (!stableSince) {
@@ -239,14 +257,18 @@ export function ensureAsrHost(): Promise<void> {
 
 async function ensureAsrHostOnce(): Promise<void> {
   try {
-    if (process.env.VOICECAST_ASR_URLS || process.env.VOICE_ASR_URLS) {
-      logInfo("ASR host: VOICECAST_ASR_URLS/VOICE_ASR_URLS configured — external backend, not hosting");
+    const cfg = currentAsrConfig();
+    if (cfg.error) {
+      logError(`ASR host: not hosting — ASR config refused: ${cfg.error}`);
       return;
     }
-    const sw = asrSwitch({
-      envOff: process.env.VOICECAST_ASR_HOST === "0",
-      settingsOn: readSettings(appDataDir()).asrHost,
-    });
+    if (cfg.provider !== "local") {
+      logInfo(
+        `ASR host: provider ${cfg.provider} (${cfg.providerSource}) — external backend, not hosting`,
+      );
+      return;
+    }
+    const sw = cfg.hostSwitch;
     if (!sw.enabled) {
       logInfo(
         sw.source === "env"

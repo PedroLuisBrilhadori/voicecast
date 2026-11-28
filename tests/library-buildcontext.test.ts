@@ -106,3 +106,30 @@ describe("buildContext — Annotations section (AN.4)", () => {
     expect(md).not.toContain("Anotações (");
   });
 });
+
+describe("buildContext — transcript without word timings (OpenAI-style backend)", () => {
+  it("speech comes from segment timings instead of vanishing", async () => {
+    const root = makeSession("1014-eeee5555");
+    const meta = JSON.parse(fs.readFileSync(path.join(root, "meta.json"), "utf8"));
+    meta.segments = [{ id: "s1", label: "Bug demo", inS: 61, outS: 64 }];
+    fs.writeFileSync(path.join(root, "meta.json"), JSON.stringify(meta));
+    fs.writeFileSync(
+      path.join(root, "transcript.json"),
+      JSON.stringify({
+        text: "Abre o painel. Aqui quebra o botão.",
+        language: "pt",
+        words: [],
+        segments: [
+          { start: 0, end: 2.5, text: "Abre o painel.", avg_logprob: -0.2 },
+          { start: 60, end: 65, text: "Aqui quebra o botão.", avg_logprob: -0.3 },
+        ],
+        model: "whisper-1",
+        transcribedAt: "2026-11-27T12:00:00.000Z",
+        wordConfidence: "segment",
+      }),
+    );
+    const md = ((await buildContext({ dir: DAY, name: "1014-eeee5555" })) as { markdown: string }).markdown;
+    expect(md).toContain('Speech (full): "Abre o painel. Aqui quebra o botão."');
+    expect(md).toContain('1. Bug demo (1:01–1:04): "Aqui quebra o botão."');
+  });
+});

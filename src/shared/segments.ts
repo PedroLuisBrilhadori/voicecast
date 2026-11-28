@@ -73,3 +73,35 @@ export function cutFileBase(label: string, nSegments: number): string {
 export function wordsInRange<T extends TimedWord>(words: T[], inS: number, outS: number): T[] {
   return words.filter((w) => w.end > inS && w.start < outS);
 }
+
+/** Minimal transcript view for speech extraction (Transcript is assignable). */
+export interface SpeechSource {
+  text?: string;
+  words?: TimedWord[];
+  segments?: { start: number; end: number; text: string }[];
+}
+
+/**
+ * Speech text for [inS, outS), at the best timing precision the transcript has:
+ * 1. word timings (our service; OpenAI with word granularity);
+ * 2. SEGMENT timings when there are no words (e.g. an OpenAI-style backend
+ *    that didn't return word timestamps) — segments touching the range, so the
+ *    text can spill a little past the edges, but speech is never dropped;
+ * 3. plain `text`, only for an unranged request (no timing at all).
+ * `ranged=false` keeps buildContext's rule: nothing in range → whole transcript.
+ * Timings are never synthesized: the transcript on disk stays truthful.
+ */
+export function speechInRange(t: SpeechSource, inS: number, outS: number, ranged: boolean): string {
+  const join = (parts: string[]) => parts.join(" ").replace(/\s+/g, " ").trim();
+  const words = t.words ?? [];
+  if (words.length) {
+    const sel = wordsInRange(words, inS, outS);
+    return join((sel.length ? sel : ranged ? [] : words).map((w) => w.w));
+  }
+  const segs = t.segments ?? [];
+  if (segs.length) {
+    const sel = segs.filter((s) => s.end > inS && s.start < outS);
+    return join((sel.length ? sel : ranged ? [] : segs).map((s) => s.text));
+  }
+  return ranged ? "" : join([t.text ?? ""]);
+}

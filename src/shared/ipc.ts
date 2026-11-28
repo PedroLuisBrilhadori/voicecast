@@ -321,7 +321,7 @@ export interface VoicecastBridge {
   openCorpus(id?: string): Promise<OpResult>;
   /** Toggles the dictation (used by the dictation bar). */
   ditadoToggle(): Promise<{ ok: boolean; error?: string }>;
-  asrStatus(): Promise<{ ok: boolean; source?: string }>;
+  asrStatus(): Promise<{ ok: boolean; source?: string; error?: string }>;
   /** Effective state of the transcription model switch (settings+env+host). */
   asrHostGet(): Promise<AsrHostStatus>;
   /** Toggles the transcription model (persists; turning off tears down the service). */
@@ -349,10 +349,33 @@ export interface AsrHostStatus {
   enabled: boolean;
   /** Where the effective state came from: env (VOICECAST_ASR_HOST=0), settings.json or default. */
   source: "env" | "settings" | "default";
-  /** Configured external endpoint (VOICECAST_ASR_URLS/VOICE_ASR_URLS) — the host isn't ours. */
+  /** Effective provider is external (env URLs/provider or settings) — the host isn't ours. */
   external: boolean;
   /** Our service child process is up right now. */
   hosted: boolean;
+  /** Resolved provider (src/shared/asr-provider.ts); null = unknown value, refused. */
+  provider: "local" | "external" | null;
+  /** Where the provider came from (env wins over settings). */
+  providerSource: "env" | "settings" | "default";
+  /** HTTP shape of the endpoints (adapter): our contract or OpenAI-style; null = unknown value, refused. */
+  api: "voicecast" | "openai" | null;
+  apiSource: "env" | "settings" | "default";
+  /** Effective model; null = external server's default. */
+  model: string | null;
+  modelSource: "env" | "settings" | "default";
+  /** Requested language (ISO code or "auto"); null = not set → each backend's default (local pt, OpenAI auto-detect). */
+  language: string | null;
+  languageSource: "env" | "settings" | "default";
+  /** Endpoints in failover order (names/URLs only — no credentials). */
+  endpoints: { name: string; url: string }[];
+  /** Per-request upload cap (openai 24 MB); longer audio is chunked. null = no cap. */
+  maxUploadBytes: number | null;
+  /** An API key is configured for the external provider (the key itself never leaves main). */
+  hasKey: boolean;
+  /** Misconfiguration that makes the app refuse to transcribe (e.g. external with no URL). */
+  error: string | null;
+  /** Non-fatal configuration warnings (e.g. external without a key). */
+  warnings: string[];
 }
 
 // ── library / post-production (M2) ─────────────────────────────
