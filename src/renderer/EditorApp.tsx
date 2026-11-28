@@ -154,7 +154,7 @@ function SessionEditor() {
   const doFrame = async () => {
     const r = await window.voicecast.captureFrame(DIR, NAME, time);
     if ("error" in r) notify(`screenshot failed: ${r.error}`);
-    else notify(`screenshot saved: ${r.file.split("\\").pop()}`);
+    else notify(`screenshot saved: ${r.name}`);
   };
 
   const doContext = async () => {
@@ -483,7 +483,7 @@ function SessionEditor() {
 
           <div className="ed-foot">
             <button
-              onClick={() => void window.voicecast.openPath(`C:\\Users\\pedro\\AppData\\Roaming\\voicecast\\sessions\\${DIR}\\${NAME}`)}
+              onClick={() => void window.voicecast.openSessionFolder(DIR, NAME)}
             >
               open session folder
             </button>

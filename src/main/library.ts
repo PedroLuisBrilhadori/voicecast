@@ -2,7 +2,7 @@
  * Session post-processing: automatic transcription, clips, frames, and
  * agent context generation ("Copiar para o ZCode").
  */
-import { clipboard } from "electron";
+import { clipboard, shell } from "electron";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -12,6 +12,7 @@ import { resolveFfmpeg, runFfmpeg } from "./ffmpeg";
 import { logError, logInfo } from "./logging";
 import { sessionDirs, sessionsRoot } from "./storage";
 import { sessionDirName, wslPathQuoted } from "../shared/paths";
+import { sessionThumbUrl } from "../shared/urls";
 import type { ClipInfo, CorrectionEdit, CorrectionResult, DatasetWriteStatus, SessionMetaPatch, SessionSegment } from "../shared/ipc";
 import { clipFileBase, cutFileBase, sanitizeSegments, wordsInRange } from "../shared/segments";
 import { annotationSection, fmtTs } from "../shared/annotations-context";
@@ -56,7 +57,7 @@ export interface SessionSummary {
   hasMp4: boolean;
   hasTranscript: boolean;
   transcriptStatus: string | null;
-  thumb: string | null; // Windows path of the thumb (or null)
+  thumb: string | null; // voicecast:// URL of the thumb (or null)
   markers: number[];
   /** First words of the transcript (card subtitle). */
   preview: string | null;
@@ -134,7 +135,7 @@ export function listSessions(): SessionSummary[] {
           hasTranscript,
           transcriptStatus: m.transcriptStatus ?? null,
           thumb: fs.existsSync(path.join(dirs.thumbs, "session.png"))
-            ? path.join(dirs.thumbs, "session.png")
+            ? sessionThumbUrl(day, name)
             : null,
           markers: m.markers ?? [],
           preview,
@@ -297,7 +298,7 @@ export async function createClip(
   inS: number,
   outS: number,
   label?: string,
-): Promise<{ file: string; bytes: number } | { error: string }> {
+): Promise<{ name: string; bytes: number } | { error: string }> {
   const dirs = sessionDirs(dir, name);
   if (!fs.existsSync(dirs.mp4)) return { error: "missing mp4" };
   fs.mkdirSync(dirs.clips, { recursive: true });
@@ -310,7 +311,7 @@ export async function createClip(
       "-c:v", "libx264", "-preset", "veryfast", "-crf", "26", "-c:a", "aac", "-b:a", "96k",
       dest,
     ]);
-    return { file: dest, bytes: fs.statSync(dest).size };
+    return { name: path.basename(dest), bytes: fs.statSync(dest).size };
   } catch (e) {
     logError("clip failed:", e);
     return { error: String(e) };
@@ -342,7 +343,7 @@ export async function exportCut(
   name: string,
   segments: SessionSegment[],
   label = "corte",
-): Promise<{ file: string; bytes: number } | { error: string }> {
+): Promise<{ name: string; bytes: number } | { error: string }> {
   const segs = sanitizeSegments(segments);
   if (!segs.length) return { error: "no valid segments" };
   const dirs = sessionDirs(dir, name);
@@ -370,7 +371,7 @@ export async function exportCut(
     H_CUT?.record((Date.now() - t0) / 1000, { segments: String(segs.length) });
     M_CUT?.add(1, { status: "ok" });
     logInfo(`combined cut ready: ${dir}/${name} (${segs.length} segments)`);
-    return { file: dest, bytes: fs.statSync(dest).size };
+    return { name: path.basename(dest), bytes: fs.statSync(dest).size };
   } catch (e) {
     logError("cut failed:", e);
     M_CUT?.add(1, { status: "erro" });
@@ -384,7 +385,7 @@ export async function captureFrame(
   dir: string,
   name: string,
   atS: number,
-): Promise<{ file: string } | { error: string }> {
+): Promise<{ name: string } | { error: string }> {
   const dirs = sessionDirs(dir, name);
   if (!fs.existsSync(dirs.mp4)) return { error: "missing mp4" };
   fs.mkdirSync(dirs.frames, { recursive: true });
@@ -392,7 +393,7 @@ export async function captureFrame(
   try {
     const ff = await resolveFfmpeg();
     await runFfmpeg(ff, ["-y", "-ss", String(atS), "-i", dirs.mp4, "-frames:v", "1", dest]);
-    return { file: dest };
+    return { name: path.basename(dest) };
   } catch (e) {
     return { error: String(e) };
   }
@@ -524,8 +525,7 @@ export function copyToClipboard(text: string): void {
 }
 
 export function openInFolder(winPath: string): void {
-  const { spawn } = require("node:child_process") as typeof import("node:child_process");
-  spawn("explorer.exe", [winPath], { detached: true, stdio: "ignore" }).unref();
+  shell.openPath(winPath);
 }
 
 export function updateSessionMeta(dir: string, name: string, patch: SessionMetaPatch): void {

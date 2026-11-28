@@ -179,7 +179,7 @@ describe("IPC contract", () => {
       model: "large-v3-turbo",
       words: [{ w: "texto", start: 0, end: 0.4, p: 0.8 }],
       validation: null,
-      audioUrl: "file:///C:/raw/x.wav",
+      audioUrl: "voicecast://dataset/011430-6f1d3072/wav",
     };
     for (const payload of [summary, detail]) {
       expect(JSON.parse(JSON.stringify(payload))).toEqual(payload);

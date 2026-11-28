@@ -111,8 +111,7 @@ describe("getDatasetItem", () => {
     expect(d?.words).toHaveLength(3);
     expect(d?.words[1]).toEqual({ w: "dois", start: 0.5, end: 0.9, p: 0.7 });
     expect(d?.validation).toBeNull();
-    expect(d?.audioUrl).toContain("/raw/2026-09-18/");
-    expect(d?.audioUrl?.startsWith("file:///")).toBe(true);
+    expect(d?.audioUrl).toBe(`voicecast://dataset/${id}/wav`);
   });
 
   it("id with traversal → null; nonexistent id → null", () => {

@@ -383,7 +383,7 @@ export function App() {
                   }}
                 >
                   {s.thumb ? (
-                    <img src={`file:///${s.thumb.replace(/\\/g, "/")}`} alt="" />
+                    <img src={s.thumb} alt="" />
                   ) : s.mode === "ditado" ? (
                     <div className="nothumb ditado">🎙</div>
                   ) : (

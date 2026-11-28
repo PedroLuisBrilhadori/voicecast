@@ -26,6 +26,7 @@ import {
   type ValidationBlock,
 } from "../shared/corrections";
 import type { DatasetItemDetail, DatasetItemSummary } from "../shared/ipc";
+import { datasetWavUrl } from "../shared/urls";
 import { logError, logInfo } from "./logging";
 
 /** Voice dataset root (override VOICECAST_DATASET_DIR; null = unavailable). */
@@ -126,18 +127,10 @@ export function listDatasetItems(
   return out;
 }
 
-/**
- * Full detail of a corpus item (whole meta — words/quality/
- * validation — like history.get_detail) + file:// URL of the wav when it exists.
- */
-export function getDatasetItem(
-  id: string,
-  root: string | null = datasetRoot(),
-): DatasetItemDetail | null {
-  if (!root || !isValidItemId(id)) return null;
+/** Meta file of a corpus item (transcriptions/<day>/<id>.json; last day wins — parity). */
+function findItemMetaFile(id: string, root: string): string | null {
   const trDir = path.join(root, "transcriptions");
   if (!fs.existsSync(trDir)) return null;
-  let file: string | null = null;
   try {
     const matches = fs
       .readdirSync(trDir)
@@ -145,10 +138,40 @@ export function getDatasetItem(
       .sort()
       .map((d) => path.join(trDir, d, `${id}.json`))
       .filter((p) => fs.existsSync(p));
-    file = matches.length ? matches[matches.length - 1] : null; // last day (parity)
+    return matches.length ? matches[matches.length - 1] : null; // last day (parity)
   } catch {
     return null;
   }
+}
+
+/**
+ * Absolute path of a corpus item's wav (raw/<day>/<id>.wav) — for the
+ * voicecast:// protocol handler; null when the item or the file doesn't exist.
+ */
+export function datasetWavPath(
+  id: string,
+  root: string | null = datasetRoot(),
+): string | null {
+  if (!root || !isValidItemId(id)) return null;
+  const file = findItemMetaFile(id, root);
+  if (!file) return null;
+  const meta = loadJson(file);
+  if (!meta) return null;
+  const wav = meta.audio ? path.join(root, String(meta.audio)) : null;
+  return wav && fs.existsSync(wav) ? wav : null;
+}
+
+/**
+ * Full detail of a corpus item (whole meta — words/quality/
+ * validation — like history.get_detail) + voicecast:// URL of the wav when it
+ * exists (the absolute path never reaches the renderer).
+ */
+export function getDatasetItem(
+  id: string,
+  root: string | null = datasetRoot(),
+): DatasetItemDetail | null {
+  if (!root || !isValidItemId(id)) return null;
+  const file = findItemMetaFile(id, root);
   if (!file) return null;
   const meta = loadJson(file);
   if (!meta) return null;
@@ -164,8 +187,7 @@ export function getDatasetItem(
     model: meta.model ?? null,
     words: Array.isArray(meta.words) ? meta.words : [],
     validation: meta.validation ?? null,
-    audioUrl:
-      wav && hasWav ? "file:///" + wav.replace(/\\/g, "/") : null,
+    audioUrl: hasWav ? datasetWavUrl(id) : null,
   };
 }
 

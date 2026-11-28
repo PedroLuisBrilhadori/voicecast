@@ -4,9 +4,10 @@
  *
  * Shortcuts: Ctrl+F9 panel · Ctrl+Shift+F9 record fullscreen · Ctrl+M marker (only during REC)
  */
-import { app, BrowserWindow, globalShortcut } from "electron";
+import { app, BrowserWindow, globalShortcut, net, protocol } from "electron";
 import fs from "node:fs";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 import { registerAnnotationIpc, annotations } from "./annotations";
 import { IPC, type Bootstrap, type CaptureEvent } from "../shared/ipc";
 import { isGoalFinal, goalSummary } from "../shared/agent-goal";
@@ -21,7 +22,7 @@ import {
   subscribeEvents,
 } from "./capture";
 import { createPicker, createEditor } from "./windows";
-import { ensureLayout } from "./storage";
+import { ensureLayout, sessionDirs } from "./storage";
 import { initLogging, logError, logInfo } from "./logging";
 import { registerDitadoHotkey, claimHotkey, toggleDitado } from "./ditado";
 import { initTelemetry, stopTelemetry } from "./telemetry";
@@ -30,12 +31,19 @@ import { asrAutoEnableIfNeeded, ensureAsrHost, stopAsrHost } from "./asr-host";
 import { transcribeAndStore } from "./library";
 import { broadcast } from "./broadcast";
 import { registerIpc } from "./ipc-handlers";
-import { datasetRoot } from "./dataset";
+import { datasetRoot, datasetWavPath } from "./dataset";
 import { exitCodeFor, exportRequestFromArgv, runDatasetExport } from "./dataset-export";
 import type { DatasetExportRequest } from "../shared/ipc";
+import { resolveVoicecastResource } from "./voicecast-protocol";
 
 initLogging();
 logInfo("boot voicecast: argv=", process.argv, "pid=", process.pid);
+
+// voicecast:// — media/thumb/wav reach the renderer by URL (never by absolute
+// filesystem path); the handler below resolves them to disk after app ready.
+protocol.registerSchemesAsPrivileged([
+  { scheme: "voicecast", privileges: { standard: true, stream: true, supportFetchAPI: true, secure: true } },
+]);
 
 const SHORTCUTS: Bootstrap["shortcuts"] = {
   togglePanel: "Ctrl+F9",
@@ -128,6 +136,16 @@ if (exportReq) {
 
   app.whenReady().then(() => {
     logInfo("whenReady: registering IPC/shortcuts…");
+    // net.fetch(file://) keeps Range support — video seeking works over the protocol
+    protocol.handle("voicecast", (req) => {
+      const file = resolveVoicecastResource(req.url, {
+        sessionDir: (dir, name) => sessionDirs(dir, name).root,
+        datasetWav: (id) => datasetWavPath(id),
+      });
+      return file
+        ? net.fetch(pathToFileURL(file).toString())
+        : new Response("voicecast: not found", { status: 404 });
+    });
     // transcription backend (spawn+supervision) — the model loads in the background.
     // --agenttest doesn't bring it up (cockpit smoke with no side effects).
     if (!agenttestMode) void ensureAsrHost();

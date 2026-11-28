@@ -3,6 +3,7 @@
  * Called once from index.ts inside app.whenReady.
  */
 import { app, ipcMain } from "electron";
+import { sessionDirs } from "./storage";
 import {
   IPC,
   type Bootstrap,
@@ -48,6 +49,7 @@ import {
 } from "./library";
 import { datasetRoot, getDatasetItem, listDatasetItems, writeDatasetCorrection } from "./dataset";
 import { runDatasetExport } from "./dataset-export";
+import { sessionMediaUrl } from "../shared/urls";
 import { logError, logInfo } from "./logging";
 
 export function registerIpc(agent: AgentBridge, shortcuts: Bootstrap["shortcuts"]): void {
@@ -82,7 +84,7 @@ export function registerIpc(agent: AgentBridge, shortcuts: Bootstrap["shortcuts"
       name,
       meta: d.meta,
       transcript: d.transcript,
-      mediaUrl: mediaFile ? "file:///" + mediaFile.replace(/\\/g, "/") : null,
+      mediaUrl: mediaFile ? sessionMediaUrl(dir, name) : null,
       mediaKind: d.mp4 ? "video" : d.audio ? "audio" : null,
     };
   });
@@ -102,16 +104,16 @@ export function registerIpc(agent: AgentBridge, shortcuts: Bootstrap["shortcuts"
   });
   ipcMain.handle(IPC.createClip, async (_e, dir: string, name: string, inS: number, outS: number, label?: string) => {
     const r = await createClip(dir, name, inS, outS, label);
-    return "error" in r ? { ok: false, error: r.error } : { ok: true, file: r.file, bytes: r.bytes };
+    return "error" in r ? { ok: false, error: r.error } : { ok: true, name: r.name, bytes: r.bytes };
   });
   ipcMain.handle(IPC.captureFrame, async (_e, dir: string, name: string, atS: number) => {
     const r = await captureFrame(dir, name, atS);
-    return "error" in r ? { ok: false, error: r.error } : { ok: true, file: r.file };
+    return "error" in r ? { ok: false, error: r.error } : { ok: true, name: r.name };
   });
   ipcMain.handle(IPC.listClips, (_e, dir: string, name: string) => listClips(dir, name));
   ipcMain.handle(IPC.exportCut, async (_e, dir: string, name: string, segments: SessionSegment[], label?: string) => {
     const r = await exportCut(dir, name, segments, label);
-    return "error" in r ? { ok: false, error: r.error } : { ok: true, file: r.file, bytes: r.bytes };
+    return "error" in r ? { ok: false, error: r.error } : { ok: true, name: r.name, bytes: r.bytes };
   });
   ipcMain.handle(IPC.buildContext, async (_e, dir: string, name: string, range?: { inS: number; outS: number } | null) => {
     const r = await buildContext({ dir, name, range });
@@ -123,6 +125,10 @@ export function registerIpc(agent: AgentBridge, shortcuts: Bootstrap["shortcuts"
   });
   ipcMain.handle(IPC.openPath, (_e, winPath: string) => {
     openInFolder(winPath);
+    return { ok: true } as const;
+  });
+  ipcMain.handle(IPC.openSessionFolder, (_e, dir: string, name: string) => {
+    openInFolder(sessionDirs(dir, name).root);
     return { ok: true } as const;
   });
   ipcMain.handle(IPC.openEditor, (_e, dir: string, name: string) => {

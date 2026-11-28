@@ -72,6 +72,7 @@ export const IPC = {
   exportCut: "library:export-cut",
   copyText: "library:copy",
   openPath: "library:open-path",
+  openSessionFolder: "library:open-session-folder",
   openEditor: "library:open-editor",
   /** W2a: saves the session's dictation correction (transcript+meta) + dataset. */
   saveCorrection: "library:save-correction",
@@ -301,15 +302,17 @@ export interface VoicecastBridge {
   updateSession(dir: string, name: string, patch: SessionMetaPatch): Promise<OpResult>;
   deleteSession(dir: string, name: string): Promise<OpResult>;
   transcribeSession(dir: string, name: string): Promise<OpResult>;
-  createClip(dir: string, name: string, inS: number, outS: number, label?: string): Promise<{ ok: true; file: string; bytes: number } | { ok: false; error: string }>;
-  captureFrame(dir: string, name: string, atS: number): Promise<{ ok: true; file: string } | { ok: false; error: string }>;
+  createClip(dir: string, name: string, inS: number, outS: number, label?: string): Promise<{ ok: true; name: string; bytes: number } | { ok: false; error: string }>;
+  captureFrame(dir: string, name: string, atS: number): Promise<{ ok: true; name: string } | { ok: false; error: string }>;
   buildContext(dir: string, name: string, range?: { inS: number; outS: number } | null): Promise<{ ok: true; markdown: string } | { ok: false; error: string }>;
   /** .mp4 clips existing in clips/ (name, size, mtime — for the editor list). */
   listClips(dir: string, name: string): Promise<ClipInfo[]>;
   /** Cuts each segment and concatenates into a single mp4 (clips/<label>-<N>seg.mp4). */
-  exportCut(dir: string, name: string, segments: SessionSegment[], label?: string): Promise<{ ok: true; file: string; bytes: number } | { ok: false; error: string }>;
+  exportCut(dir: string, name: string, segments: SessionSegment[], label?: string): Promise<{ ok: true; name: string; bytes: number } | { ok: false; error: string }>;
   copyText(text: string): Promise<OpResult>;
   openPath(winPath: string): Promise<OpResult>;
+  /** Opens the session's folder in the file manager (path resolved by main). */
+  openSessionFolder(dir: string, name: string): Promise<OpResult>;
   /** Opens the session's editor in its own window. */
   openEditor(dir: string, name: string): Promise<OpResult>;
   /** Saves the session's dictation correction (transcript+meta; dataset via datasetId). */
@@ -368,7 +371,7 @@ export interface SessionSummary {
   hasMp4: boolean;
   hasTranscript: boolean;
   transcriptStatus: string | null;
-  /** Thumbnail dataURL (loaded by main). */
+  /** voicecast:// URL of the session thumb (absolute path never leaves main). */
   thumb?: string | null;
   markers: number[];
   /** First words of the transcript (card subtitle). */
@@ -404,7 +407,7 @@ export interface SessionDetail {
     correction?: { correctedAt: string; nEdits: number; dataset?: string };
   };
   transcript: TranscriptInfo | null;
-  /** file:// URL of the media for the editor player. */
+  /** voicecast:// URL of the media for the editor player (resolved by main). */
   mediaUrl: string | null;
   mediaKind: "video" | "audio" | null;
 }
@@ -490,7 +493,7 @@ export interface DatasetItemDetail {
   model: string | null;
   words: { w: string; start: number; end: number; p: number }[];
   validation: ValidationBlock | null;
-  /** file:// URL of the wav in raw/ (when it exists). */
+  /** voicecast:// URL of the wav in raw/ (when it exists; resolved by main). */
   audioUrl: string | null;
 }
 

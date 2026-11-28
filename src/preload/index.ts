@@ -52,6 +52,7 @@ const bridge: VoicecastBridge = {
     ipcRenderer.invoke(IPC.exportCut, dir, name, segments, label),
   copyText: (text: string) => ipcRenderer.invoke(IPC.copyText, text),
   openPath: (winPath: string) => ipcRenderer.invoke(IPC.openPath, winPath),
+  openSessionFolder: (dir: string, name: string) => ipcRenderer.invoke(IPC.openSessionFolder, dir, name),
   openEditor: (dir: string, name: string) => ipcRenderer.invoke(IPC.openEditor, dir, name),
   saveCorrection: (dir: string, name: string, req: SaveCorrectionRequest) =>
     ipcRenderer.invoke(IPC.saveCorrection, dir, name, req),
