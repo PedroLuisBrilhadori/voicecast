@@ -31,6 +31,8 @@ vi.mock("electron", async () => {
     screen: {},
     desktopCapturer: {},
     globalShortcut: { register: () => true, unregister: noop, unregisterAll: noop },
+    // voicecast:// scheme registration (top-level in index.ts — not a boot)
+    protocol: { registerSchemesAsPrivileged: noop, handle: noop },
     utilityProcess: {},
     nativeImage: {},
     dialog: {},
